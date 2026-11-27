@@ -28,13 +28,35 @@ jobs:
         run: |
           ZIP=$(ls *.zip 2>/dev/null | head -n 1)
           if [ -z "$ZIP" ]; then echo "Nenhum .zip na raiz do repositório"; exit 1; fi
+          echo "Zip encontrado: $ZIP"
           mkdir -p src_app
           unzip -q "$ZIP" -d src_app
+
+          # zip dentro de zip
+          if [ -z "$(find src_app \( -name package.json -o -name index.html \) -not -path '*/node_modules/*' | head -1)" ]; then
+            for Z in $(find src_app -name '*.zip'); do unzip -q -o "$Z" -d src_app/inner; done
+          fi
+
+          echo "== Conteudo extraido =="
+          find src_app -not -path '*/node_modules/*' | head -60
+
           PKG=$(find src_app -name package.json -not -path "*/node_modules/*" | awk '{print length, $0}' | sort -n | head -1 | cut -d' ' -f2-)
-          if [ -z "$PKG" ]; then echo "package.json não encontrado no zip"; exit 1; fi
-          echo "APP_DIR=$(dirname "$PKG")" >> $GITHUB_ENV
+          if [ -n "$PKG" ]; then
+            echo "APP_DIR=$(dirname "$PKG")" >> $GITHUB_ENV
+            echo "MODE=npm" >> $GITHUB_ENV
+          else
+            IDX=$(find src_app -name index.html -not -path "*/node_modules/*" | awk '{print length, $0}' | sort -n | head -1 | cut -d' ' -f2-)
+            if [ -z "$IDX" ]; then echo "Nem package.json nem index.html no zip"; exit 1; fi
+            mkdir -p static_app/www
+            cp -r "$(dirname "$IDX")"/. static_app/www/
+            echo '{"name":"app","version":"1.0.0"}' > static_app/package.json
+            echo "APP_DIR=static_app" >> $GITHUB_ENV
+            echo "WEB_DIR=www" >> $GITHUB_ENV
+            echo "MODE=static" >> $GITHUB_ENV
+          fi
 
       - name: Compilar o app web
+        if: env.MODE == 'npm'
         working-directory: ${{ env.APP_DIR }}
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -43,7 +65,7 @@ jobs:
           npm run build
           if [ -d dist ]; then echo "WEB_DIR=dist" >> $GITHUB_ENV
           elif [ -d build ]; then echo "WEB_DIR=build" >> $GITHUB_ENV
-          else echo "Pasta de build não encontrada"; exit 1; fi
+          else echo "Pasta de build nao encontrada"; exit 1; fi
 
       - name: Empacotar com Capacitor
         working-directory: ${{ env.APP_DIR }}
